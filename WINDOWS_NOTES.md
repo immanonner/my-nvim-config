@@ -132,6 +132,17 @@ Two distinct failure modes, and how to tell them apart:
    client started before `java-debug-adapter` was installed also lands here —
    restart nvim.
 
+Root cause behind mode 2 (fixed in `ftplugin/java.lua`): the jdtls workspace was
+computed with `vim.fn.getcwd()` + `fnamemodify(..., ":p:t")`. On Windows that
+combination returns an **empty** string, so every project fell back to the shared
+`~/jdtls-workspace/` directory. Re-opening projects in the same workspace piled
+up stale `.metadata` state and made the debug bundle load flaky — the client then
+failed to advertise `vscode.java.startDebugSession`. The workspace name is now
+derived from `root_dir` with `:t` (which works on Windows), giving one clean,
+project-specific workspace (`~/jdtls-workspace/<ProjectName>`). The dap config
+also sets `cwd = root_dir` so nvim-jdtls can match the config to the client, and
+`on_attach` warns if a client is missing the debug command.
+
 Headless note: starting a debug session then `:qa` can segfault in `--headless`
 (dapui/nvim-nio with no UI). This is a test-harness artifact only; it does not
 happen in an interactive session.

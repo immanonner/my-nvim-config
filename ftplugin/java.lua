@@ -82,8 +82,21 @@ local function setup_jdtls(jdtls)
         end
     end
 
-    -- One workspace per project, under ~/jdtls-workspace/<project>
-    local project_name = vim.fn.fnamemodify(vim.fn.getcwd(), ":p:t")
+    -- One dedicated LSP server & client per unique root_dir. Compute it once so
+    -- the workspace dir and the dap config can both key off it.
+    local root_dir = require("jdtls.setup").find_root({ ".git", "mvnw", "gradlew", "pom.xml", "build.gradle" })
+        or vim.fn.getcwd()
+
+    -- One workspace per project, under ~/jdtls-workspace/<project>. Derive the
+    -- name from the root_dir (not the cwd) so it is stable and never empty even
+    -- if nvim was launched from a directory whose path tail is blank.
+    -- NOTE: use ":t", not ":p:t" — on Windows fnamemodify(":p:t") returns an
+    -- empty string for absolute paths (a ":p" + ":t" quirk), which used to make
+    -- every project share ~/jdtls-workspace/ and pile up stale workspace state.
+    local project_name = vim.fn.fnamemodify(root_dir, ":t")
+    if project_name == "" then
+        project_name = "jdtls-workspace"
+    end
     local workspace_dir = home .. "/jdtls-workspace/" .. project_name
     vim.fn.mkdir(home .. "/jdtls-workspace", "p")
 
@@ -128,8 +141,7 @@ local function setup_jdtls(jdtls)
         cmd = cmd,
 
         -- One dedicated LSP server & client per unique root_dir
-        root_dir = require("jdtls.setup").find_root({ ".git", "mvnw", "gradlew", "pom.xml", "build.gradle" })
-            or vim.fn.getcwd(),
+        root_dir = root_dir,
 
         settings = {
             java = {
@@ -231,14 +243,30 @@ local function setup_jdtls(jdtls)
                 type = "java",
                 request = "launch",
                 name = "Debug: current file",
+                -- cwd lets nvim-jdtls' start_debug_adapter match this config to
+                -- the running jdtls client for this project (it filters clients
+                -- by client.config.root_dir == config.cwd).
+                cwd = root_dir,
             },
         }
     end
 
     -- Safety net: also (re-)register once jdtls has attached, in case nvim-dap
-    -- was not loadable yet when the ftplugin first ran.
+    -- was not loadable yet when the ftplugin first ran. Also verify the client
+    -- actually exposes the debug command, so a stale / bundle-less client is
+    -- reported clearly instead of failing cryptically at <leader>dc.
     config["on_attach"] = function(client, bufnr)
         register_dap()
+        local commands = (client.server_capabilities.executeCommandProvider
+            and client.server_capabilities.executeCommandProvider.commands) or {}
+        if not vim.tbl_contains(commands, "vscode.java.startDebugSession") then
+            vim.notify(
+                "[java] jdtls client is missing vscode.java.startDebugSession "
+                .. "(the debug adapter bundle did not load). Restart Neovim so a "
+                .. "fresh jdtls client starts with the debug bundle.",
+                vim.log.levels.WARN
+            )
+        end
     end
 
     -- This starts a new client & server, or attaches to an existing client & server
