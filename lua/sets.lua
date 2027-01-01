@@ -8,6 +8,12 @@ vim.opt.relativenumber = true -- show line numbers
 vim.opt.cursorline = true -- highlight current line
 vim.opt.cursorlineopt = "number" -- highlight current line number
 vim.filetype.add({ extension = { md = 'markdown' } }) -- set markdown filetype
+
+-- Legacy syntax highlighting as a fallback. Treesitter (lua/plugins/treesitter.lua)
+-- takes precedence per-buffer whenever a parser is available; this guarantees
+-- *some* highlighting even when Smart App Control blocks freshly compiled
+-- tree-sitter parser DLLs, or before parsers are installed via :TSInstallZig.
+vim.cmd("syntax on")
 vim.g.have_nerd_font = true -- set nerd font to true
 vim.g.netrw_keepdir = 0 -- tracks the current working directory nvim vs netrw , important for telescope intutive file search
 vim.opt.ignorecase = true -- ignore case when searching

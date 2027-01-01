@@ -9,8 +9,8 @@ junctioned to `%LOCALAPPDATA%\nvim`; data dir is `%LOCALAPPDATA%\nvim-data`.
 | Tool | Version | Why / where |
 |------|---------|-------------|
 | JDK | **25** (Temurin) | jdtls 1.64.0 bundles require JavaSE 25. JDK 21 fails with exit code 13 / `osgi.ee` capability errors. `JAVA_HOME` must point here. |
-| zig | 0.17.1 | No MSVC/gcc on this box; nvim-treesitter uses `zig` as its C compiler. Needs the **full** distribution (`lib/` next to `zig.exe`), not just the exe. |
-| tree-sitter CLI | **0.25.10** (pinned) | nvim-treesitter always passes `--no-bindings` (removed in CLI 0.27.x). Install with `npm i -g tree-sitter-cli@0.25.10 --allow-scripts=tree-sitter-cli`. |
+| zig | 0.17.1 | No MSVC/gcc on this box, so `lua/treesitter_zig.lua` compiles parsers with `zig cc`. nvim-treesitter's own `tree-sitter build` hardcodes MSVC `cl.exe` and fails without Build Tools. Needs the **full** distribution (`lib/` next to `zig.exe`), not just the exe. |
+| tree-sitter CLI | **0.25.10** | Only used by `treesitter_zig.lua` for `tree-sitter generate` on grammars that ship `grammar.js` but no `parser.c` (e.g. latex); most grammars ship a pre-generated `parser.c`. Install with `npm i -g tree-sitter-cli@0.25.10 --allow-scripts=tree-sitter-cli`. |
 | ripgrep | any recent | On PATH (`%USERPROFILE%\rg-bin`). |
 
 PATH used for headless runs:
@@ -18,6 +18,48 @@ PATH used for headless runs:
 PATH="/c/Program Files/Neovim/bin:/c/Users/Sean/jdk-25/bin:/c/Users/Sean/rg-bin:/c/Users/Sean/zig:$PATH"
 JAVA_HOME="C:\Users\Sean\jdk-25"
 ```
+
+## Treesitter parser builds (zig, no MSVC)
+
+nvim-treesitter's native install runs `tree-sitter build`, which on Windows
+hardcodes MSVC (`cl.exe`) and fails with "program not found" when Build Tools
+aren't installed (this box has none — only `zig`). So `:TSInstall` / lazy's build
+hook cannot produce parsers here.
+
+`lua/treesitter_zig.lua` sidesteps that:
+
+- downloads each grammar at the revision nvim-treesitter pins
+  (`nvim-treesitter.parsers[lang].install_info`), staying in sync with the plugin;
+- runs `tree-sitter generate` first only for grammars that ship `grammar.js` but
+  no `src/parser.c` (e.g. latex);
+- compiles `src/parser.c` (+ `src/scanner.c` when present) with
+  `zig cc -shared -O2`, adding `-I <src>` so external scanners' angled
+  `<tree_sitter/parser.h>` resolves;
+- deletes the stray `.pdb`/`.lib` zig drops beside the output — nvim globs
+  `parser/<lang>.*` and dlopens the first match, so a `<lang>.pdb` would beat
+  `<lang>.so`;
+- copies the query files nvim-treesitter bundles under `runtime/queries/<lang>`
+  into `<stdpath data>/site/queries/<lang>` (queries ship with the plugin, so no
+  query-generation step is needed).
+
+Install dir is `<stdpath data>/site` (nvim-treesitter's `install_dir`), already on
+the runtimepath, so `vim.treesitter.start()` finds parsers there.
+
+Install with `:TSInstallZig [langs...]` (no args = the configured language list).
+`require('treesitter_zig').setup({ languages = {...}, autostart = false })` is
+wired from `lua/plugins/treesitter.lua`.
+
+Two Windows gotchas baked into the installer:
+
+- **GNU tar and `C:`** — tar reads the drive-letter colon as a remote-host spec
+  ("Cannot connect to C: resolve failed"). Extraction uses a relative filename
+  with `cwd = dest`.
+- **`vim.fn.copy` E118** — this nvim build rejects `copy()` with 2 or 3 args;
+  the installer uses `uv.fs_copyfile` instead.
+
+**Smart App Control still blocks the result** (next section): parsers build fine
+but cannot be loaded, so treesitter highlighting stays off and the config relies
+on `syntax on`.
 
 ## jdtls is installed manually (mason registry URL is dead)
 
@@ -56,16 +98,26 @@ if fn.has "win32" == 1 or vim.opt.shellslash:get() then
 This lives in `nvim-data/lazy/nvim-treesitter/...` and is **overwritten by any
 plugin update** — reapply it if parser builds start failing with `Invalid switch`.
 
-## Smart App Control parser pre-warm
+## Smart App Control blocks freshly compiled parser DLLs
 
-Smart App Control (enabled/enforce on this machine) blocks the **first** dlopen
-of a freshly compiled parser DLL in a process (`uv_dlopen: An Application
-Control policy has blocked this file`); an immediate retry succeeds and the
-parser is then cached. `lua/plugins/treesitter.lua` pre-warms all parsers at
-startup via `vim.treesitter.language.add` (with retries), so the FileType
-highlight attach later finds them already loaded. (`require_language` was
-deprecated in nvim 0.12; `add` is its replacement and returns true/nil instead
-of throwing.) Harmless no-op if Smart App Control is ever disabled.
+Smart App Control is **on/enforce** on this machine (`HKLM\SYSTEM\CurrentControlSet\Control\CI\Policy`
+→ `VerifiedAndReputablePolicyState = 1`). It blocks `LoadLibrary`/`dlopen` of any
+DLL that isn't signed or trusted — including the parser `.so`/`.dll` we compile
+locally. Verified: 12 load retries over 24s all fail with `uv_dlopen: An
+Application Control policy has blocked this file`. Parsers can be **built** but
+never **loaded** while SAC is on, so `vim.treesitter.start()` cannot succeed.
+
+Consequence: treesitter highlighting does not activate. The config falls back to
+legacy syntax highlighting (`vim.cmd("syntax on")` in `lua/sets.lua`), which
+covers java/python/javascript/html/css/json/bash/etc. and works today. The
+FileType autocmd in `lua/plugins/treesitter.lua` still tries
+`vim.treesitter.start()` per buffer (wrapped in `pcall`), so it silently does
+nothing under SAC and lights up automatically once SAC is off.
+
+To get real treesitter highlighting, disable Smart App Control (Windows Security
+→ App & browser control → Smart App Control settings → Off). This is effectively
+one-way on a machine that has never run with SAC off; re-enabling requires a
+reset. After disabling, run `:TSInstallZig` to build/load all parsers.
 
 ## Debugging (nvim-dap + jdtls)
 
@@ -169,5 +221,7 @@ workflow — jdtls DAP doesn't drive GUI toolkits well.
 - jdtls attaches and answers `textDocument/documentSymbol`.
 - A full dap debug session starts for a coursework file (manual config +
   `enrich_dap_config`; the session initializes).
-- treesitter highlighting active for java/lua/python/json/etc. (no deprecation
-  warnings).
+- treesitter parsers build via `zig cc` for all configured languages (java, lua,
+  python, javascript, html, css, json, bash, markdown, markdown_inline, latex).
+  Highlighting currently comes from `syntax on`; treesitter highlighting activates
+  only if Smart App Control is disabled (see above).

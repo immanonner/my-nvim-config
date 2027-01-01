@@ -1,48 +1,53 @@
 return {
 	{
 		"nvim-treesitter/nvim-treesitter",
-        event = "BufRead",
-		build = ":TSUpdate",
+		-- Load eagerly so the FileType highlighting autocmd below is registered
+		-- before the first buffer is opened.
+		lazy = false,
 		config = function()
-			local configs = require("nvim-treesitter.configs")
-			configs.setup({
-				ensure_installed = { "lua", "javascript", "html", "python", "css", "json", "bash", "markdown", "latex", "markdown_inline", "java" },
-                auto_install = true,
-				sync_install = false,
-				highlight = { enable = true },
-				indent = { enable = true },
-				rainbow = { enable = true },
-			})
-            vim.treesitter.language.register("markdown","telekasten")
+			-- nvim-treesitter's `main` branch removed the legacy
+			-- require("nvim-treesitter.configs") / ensure_installed / highlight.enable
+			-- API entirely (that stale call was the reason highlighting was dead).
+			-- setup() now only accepts an install_dir; parsers + queries are managed
+			-- explicitly and highlighting is started per buffer.
+			require("nvim-treesitter").setup({})
 
-            -- Smart App Control (Windows) blocks the first dlopen of freshly
-            -- compiled parser DLLs ("An Application Control policy has
-            -- blocked this file"), which would surface as an error every
-            -- time a file is opened. Pre-load the parsers here (with a
-            -- retry, since the second attempt in the same process succeeds)
-            -- so highlighting attaches cleanly afterwards. Harmless no-op
-            -- if Smart App Control is ever turned off.
-            local function prewarm(lang)
-                for attempt = 1, 3 do
-                    -- add() is the non-deprecated loader (require_language was
-                    -- deprecated in 0.12). It returns true on success / nil on
-                    -- failure and may still throw when Smart App Control blocks
-                    -- the dlopen; the retry loop covers both.
-                    local ok, res = pcall(vim.treesitter.language.add, lang)
-                    if ok and res then
-                        break
-                    end
-                    if attempt == 2 then
-                        vim.wait(400)
-                    end
-                end
-            end
-            for _, lang in ipairs({
-                "lua", "javascript", "html", "python", "css", "json",
-                "bash", "markdown", "markdown_inline", "latex", "java",
-            }) do
-                prewarm(lang)
-            end
+			local languages = {
+				"lua", "javascript", "html", "python", "css", "json",
+				"bash", "markdown", "latex", "markdown_inline", "java",
+			}
+
+			-- Parsers are compiled with `zig cc` rather than MSVC, because this
+			-- machine has no Visual Studio Build Tools (tree-sitter build hardcodes
+			-- cl.exe on Windows). See lua/treesitter_zig.lua. Run :TSInstallZig to
+			-- (re)install or update the parsers.
+			require("treesitter_zig").setup({
+				languages = languages,
+				autostart = false,
+			})
+
+			-- Highlighting: start treesitter for a buffer only when a parser for its
+			-- filetype can actually be loaded. If the parser is missing — or Windows
+			-- Smart App Control blocks the dlopen of a freshly compiled parser DLL —
+			-- we fall back silently to the legacy syntax highlighting enabled in
+			-- lua/sets.lua instead of surfacing an error on every file open.
+			local group = vim.api.nvim_create_augroup("user_treesitter_highlight", { clear = true })
+			vim.api.nvim_create_autocmd("FileType", {
+				group = group,
+				callback = function(args)
+					local lang = args.match
+					local ok_lang, mapped = pcall(vim.treesitter.language.get_lang, args.match)
+					if ok_lang and mapped then
+						lang = mapped
+					end
+					local ok_add = pcall(vim.treesitter.language.add, lang)
+					if ok_add then
+						pcall(vim.treesitter.start, args.buf, lang)
+					end
+				end,
+			})
+
+			vim.treesitter.language.register("markdown", "telekasten")
 		end,
 	},
 }
