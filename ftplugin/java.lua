@@ -199,8 +199,23 @@ local function setup_jdtls(jdtls)
         },
     }
 
-    -- Needed for debugging (dap) and test generation
-    config["on_attach"] = function(client, bufnr)
+    -- Register the java debug adapter plus a single manual dap configuration
+    -- for the file under the cursor.
+    --
+    -- nvim-jdtls' automatic main-class discovery (setup_dap_main_class_configs
+    -- and the matching dap config provider) stalls on repos where the server
+    -- reports a nil projectName from `vscode.java.resolveMainClass` (e.g. a
+    -- coursework repo with no build file): the nil truncates
+    -- `arguments = {mainClass, project}` to a single element, jdtls then
+    -- rejects the request ("Index 1 out of bounds for length 1"), and the
+    -- discovery chain never completes. That leaves dap.configurations.java
+    -- empty -> "No configuration found for `java`".
+    --
+    -- Instead register one manual config. nvim-jdtls' enrich_dap_config
+    -- resolves the main class + classpath at launch and defaults projectName
+    -- to '' (an empty string is a valid second argument, so it dodges the
+    -- truncation bug).
+    local function register_dap()
         jdtls.setup_dap({ config_overrides = { hotcodereplace = "auto" } })
 
         local ok_dap, dap = pcall(require, "dap")
@@ -208,19 +223,6 @@ local function setup_jdtls(jdtls)
             return
         end
 
-        -- nvim-jdtls' automatic main-class discovery (setup_dap_main_class_configs
-        -- and the matching dap config provider) stalls on repos where the server
-        -- reports a nil projectName from `vscode.java.resolveMainClass` (e.g. a
-        -- coursework repo with no build file): the nil truncates
-        -- `arguments = {mainClass, project}` to a single element, jdtls then
-        -- rejects the request ("Index 1 out of bounds for length 1"), and the
-        -- discovery chain never completes. That leaves dap.configurations.java
-        -- empty -> "No configuration found for `java`".
-        --
-        -- Instead register one manual config for the file under the cursor.
-        -- nvim-jdtls' enrich_dap_config resolves the main class + classpath at
-        -- launch and defaults projectName to '' (an empty string is a valid
-        -- second argument, so it dodges the truncation bug).
         if dap.providers and dap.providers.configs then
             dap.providers.configs["jdtls"] = nil
         end
@@ -233,9 +235,22 @@ local function setup_jdtls(jdtls)
         }
     end
 
+    -- Safety net: also (re-)register once jdtls has attached, in case nvim-dap
+    -- was not loadable yet when the ftplugin first ran.
+    config["on_attach"] = function(client, bufnr)
+        register_dap()
+    end
+
     -- This starts a new client & server, or attaches to an existing client & server
     -- based on the `root_dir`.
     jdtls.start_or_attach(config)
+
+    -- Register the dap config/adapter immediately too, so <leader>dc finds a
+    -- configuration even if on_attach has not fired yet (jdtls still starting)
+    -- or an already-running client is being reused. If jdtls is not ready the
+    -- launch reports a clearer "No LSP client found ..." instead of a missing
+    -- configuration.
+    register_dap()
 end
 
 -- nvim-jdtls is lazy-loaded on the FileType java event; vim's built-in
