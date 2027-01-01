@@ -30,7 +30,6 @@ return {
             ensure_installed = {
                 "bashls",
                 "lua_ls",
-                "jdtls",
                 "pyright",
                 "ruff",
                 "ts_ls",
