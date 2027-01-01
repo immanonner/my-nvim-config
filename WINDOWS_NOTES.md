@@ -79,23 +79,62 @@ with a nil project; Lua truncates that to a single element, jdtls rejects the
 request ("Index 1 out of bounds for length 1") and never responds, so the
 discovery chain stalls and `dap.configurations.java` stays empty.
 
-Fix (in `ftplugin/java.lua` on_attach): skip auto-discovery and register one
-manual config for the file under the cursor:
+Fix (in `ftplugin/java.lua`): skip auto-discovery and register one manual config
+for the file under the cursor. The registration lives in a `register_dap()`
+helper that is called **twice** — once from `on_attach` (safety net for late
+nvim-dap loading) and once **immediately after `start_or_attach`**, so the config
+and adapter exist as soon as the java buffer opens:
 
 ```lua
-dap.providers.configs["jdtls"] = nil   -- disable the stalling provider
-dap.configurations.java = {
-  { type = "java", request = "launch", name = "Debug: current file" },
-}
+local function register_dap()
+  jdtls.setup_dap({ config_overrides = { hotcodereplace = "auto" } })
+  local ok_dap, dap = pcall(require, "dap")
+  if not ok_dap then return end
+  dap.providers.configs["jdtls"] = nil   -- disable the stalling provider
+  dap.configurations.java = {
+    { type = "java", request = "launch", name = "Debug: current file" },
+  }
+end
+-- ... config["on_attach"] = function() register_dap() end ...
+jdtls.start_or_attach(config)
+register_dap()   -- register immediately, don't wait for on_attach
 ```
+
+Registering immediately matters because `on_attach` does **not** reliably run:
+`start_or_attach` reuses an already-running jdtls client for the same `root_dir`
+(and keeps that client's original `on_attach`), and `on_attach` also hasn't fired
+yet if `<leader>dc` is pressed before jdtls finishes starting. With the config
+registered up front, `<leader>dc` always finds it.
 
 nvim-jdtls' `enrich_dap_config` (wired up by `setup_dap`) then resolves the main
 class from the current buffer (`resolve_classname`) and the classpath at launch,
 and defaults `projectName` to `''` — an empty string is a valid second argument,
 so it dodges the truncation bug. With a single config `pick_if_many` auto-runs
-it, so `<leader>dc` launches immediately. Verified headless: a debug session
-starts with `mainClass=week1_project_swilliams`, `projectName=''`, correct
-`javaExec` and `classPaths`.
+it, so `<leader>dc` launches immediately. Verified headless (netrw flow):
+`dap.configurations.java` count is 1 **immediately** (before jdtls attaches),
+the adapter is registered, and `dap.continue` launches the program under the
+debugger (`mainClass=week1_project_swilliams`, `projectName=''`).
+
+### Troubleshooting "No configuration found for `java`"
+
+Two distinct failure modes, and how to tell them apart:
+
+1. **Empty config** — `No configuration found for \`java\`. You need to add configs
+   to \`dap.configurations.java\`. Means `dap.configurations.java` was empty when
+   `<leader>dc` ran. Causes: a stale nvim session started before this fix (old
+   `on_attach`), or pressing `<leader>dc` before the config was registered.
+   **Fix: fully restart nvim**, open the `.java` file, and give jdtls ~2–5s to
+   start (watch `:LspInfo` / the `Ready` message) before pressing `<leader>dc`.
+2. **Missing/not-ready adapter** — `Config references missing adapter \`java\`` or
+   `No LSP client found that supports vscode.java.startDebugSession`. Means the
+   config exists but jdtls isn't ready to serve the debug commands. **Fix: wait
+   for jdtls** (`:LspInfo` shows it attached) and press `<leader>dc` again. A stale
+   client started before `java-debug-adapter` was installed also lands here —
+   restart nvim.
+
+Headless note: starting a debug session then `:qa` can segfault in `--headless`
+(dapui/nvim-nio with no UI). This is a test-harness artifact only; it does not
+happen in an interactive session.
 
 Note: this debugs console Java. Swing/JavaFX GUI debugging is a separate
 workflow — jdtls DAP doesn't drive GUI toolkits well.
