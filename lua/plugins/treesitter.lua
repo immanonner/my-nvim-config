@@ -24,7 +24,12 @@ return {
             -- if Smart App Control is ever turned off.
             local function prewarm(lang)
                 for attempt = 1, 3 do
-                    if pcall(vim.treesitter.language.require_language, lang) then
+                    -- add() is the non-deprecated loader (require_language was
+                    -- deprecated in 0.12). It returns true on success / nil on
+                    -- failure and may still throw when Smart App Control blocks
+                    -- the dlopen; the retry loop covers both.
+                    local ok, res = pcall(vim.treesitter.language.add, lang)
+                    if ok and res then
                         break
                     end
                     if attempt == 2 then

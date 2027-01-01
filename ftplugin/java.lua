@@ -202,7 +202,35 @@ local function setup_jdtls(jdtls)
     -- Needed for debugging (dap) and test generation
     config["on_attach"] = function(client, bufnr)
         jdtls.setup_dap({ config_overrides = { hotcodereplace = "auto" } })
-        require("jdtls.dap").setup_dap_main_class_configs()
+
+        local ok_dap, dap = pcall(require, "dap")
+        if not ok_dap then
+            return
+        end
+
+        -- nvim-jdtls' automatic main-class discovery (setup_dap_main_class_configs
+        -- and the matching dap config provider) stalls on repos where the server
+        -- reports a nil projectName from `vscode.java.resolveMainClass` (e.g. a
+        -- coursework repo with no build file): the nil truncates
+        -- `arguments = {mainClass, project}` to a single element, jdtls then
+        -- rejects the request ("Index 1 out of bounds for length 1"), and the
+        -- discovery chain never completes. That leaves dap.configurations.java
+        -- empty -> "No configuration found for `java`".
+        --
+        -- Instead register one manual config for the file under the cursor.
+        -- nvim-jdtls' enrich_dap_config resolves the main class + classpath at
+        -- launch and defaults projectName to '' (an empty string is a valid
+        -- second argument, so it dodges the truncation bug).
+        if dap.providers and dap.providers.configs then
+            dap.providers.configs["jdtls"] = nil
+        end
+        dap.configurations.java = {
+            {
+                type = "java",
+                request = "launch",
+                name = "Debug: current file",
+            },
+        }
     end
 
     -- This starts a new client & server, or attaches to an existing client & server
