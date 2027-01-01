@@ -4,6 +4,25 @@ Everything below was needed to get Java LSP + debugging + treesitter working on
 this machine (Windows 11, git-bash). Neovim config lives in this repo and is
 junctioned to `%LOCALAPPDATA%\nvim`; data dir is `%LOCALAPPDATA%\nvim-data`.
 
+## Cross-platform (Linux + Windows)
+
+This config runs on both a Linux and a Windows machine. The platform-specific
+bits are gated through `lua/platform.lua` (built on `vim.fn.has()`, since
+`vim.uv.os()` is not available in every build), so there is one config rather
+than two forks:
+
+- **Clipboard** (`lua/sets.lua`): the WslClipboard provider is wired only when
+  `platform.is_wsl`. Native Windows uses Neovim's built-in Win32 clipboard;
+  native Linux auto-detects xclip/wl-clipboard (install one of them).
+- **jdtls java** (`ftplugin/java.lua`): `JAVA_HOME/bin/java.exe` on Windows,
+  `JAVA_HOME/bin/java` elsewhere, falling back to `java` on PATH.
+- **ruff / copilot paths**: built from `vim.fn.stdpath('config')`, never a
+  hardcoded `~/.config/nvim`.
+- **treesitter** (`lua/plugins/treesitter.lua`): Windows compiles parsers with
+  `zig cc` (`:TSInstallZig`, next section); Linux/macOS use nvim-treesitter's
+  normal build (`:TSInstall`; cc/gcc/clang on PATH). The highlighting autocmd
+  is shared by both.
+
 ## Toolchain requirements
 
 | Tool | Version | Why / where |

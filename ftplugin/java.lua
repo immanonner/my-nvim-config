@@ -108,9 +108,17 @@ local function setup_jdtls(jdtls)
     local workspace_dir = home .. "/jdtls-workspace/" .. project_name
     vim.fn.mkdir(home .. "/jdtls-workspace", "p")
 
-    -- Run the server on JAVA_HOME when set (jdtls requires JDK 17+, tested on 21);
-    -- otherwise fall back to the `java` found on PATH.
-    local java_cmd = vim.env.JAVA_HOME and (vim.env.JAVA_HOME .. "/bin/java.exe") or "java"
+    -- jdtls needs a JDK. Prefer JAVA_HOME/bin/java(.exe) when present, else fall
+    -- back to `java` on PATH. The executable suffix differs by OS (java.exe on
+    -- Windows, java elsewhere), so branch on win32 instead of hard-coding it.
+    local java_exe = vim.fn.has("win32") == 1 and "java.exe" or "java"
+    local java_cmd = "java"
+    if vim.env.JAVA_HOME then
+        local candidate = vim.env.JAVA_HOME .. "/bin/" .. java_exe
+        if vim.fn.executable(candidate) == 1 then
+            java_cmd = candidate
+        end
+    end
 
     local cmd = {
         java_cmd,

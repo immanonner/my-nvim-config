@@ -17,14 +17,18 @@ return {
 				"bash", "markdown", "latex", "markdown_inline", "java",
 			}
 
-			-- Parsers are compiled with `zig cc` rather than MSVC, because this
-			-- machine has no Visual Studio Build Tools (tree-sitter build hardcodes
-			-- cl.exe on Windows). See lua/treesitter_zig.lua. Run :TSInstallZig to
-			-- (re)install or update the parsers.
-			require("treesitter_zig").setup({
-				languages = languages,
-				autostart = false,
-			})
+			-- Parser install differs by OS. Windows has no MSVC (tree-sitter build
+			-- hardcodes cl.exe), so parsers are compiled with `zig cc` via
+			-- lua/treesitter_zig.lua (:TSInstallZig). Linux/macOS have cc/gcc/clang,
+			-- so nvim-treesitter's normal build works (:TSInstall). The highlighting
+			-- autocmd below is shared and OS-agnostic either way.
+			local platform = require("platform")
+			if platform.is_windows then
+				require("treesitter_zig").setup({
+					languages = languages,
+					autostart = false,
+				})
+			end
 
 			-- Highlighting: start treesitter for a buffer only when a parser for its
 			-- filetype can actually be loaded. If the parser is missing — or Windows

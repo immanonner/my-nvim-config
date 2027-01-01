@@ -13,12 +13,16 @@ vim.api.nvim_set_keymap("n", "<leader>qq", ":q!<CR>", { noremap = true, silent =
 vim.api.nvim_set_keymap("n", "<leader>q", ":wq<CR>", { noremap = true, silent = true })
 --remap explore here to <leader>e
 vim.api.nvim_set_keymap("n", "<leader>e.", ":Explore .<CR>", { noremap = true, silent = true })
---remap explore home to <leader>eh
-vim.api.nvim_set_keymap("n", "<leader>eh", ":Explore $HOME<CR>", { noremap = true, silent = true })
+--remap explore home to <leader>eh (expand ~ explicitly; portable across OSes)
+vim.keymap.set("n", "<leader>eh", function()
+    vim.cmd("Explore " .. vim.fn.fnameescape(vim.fn.expand("~")))
+end, { desc = "Explore home" })
 --remap explore current file directory to <leader>
 vim.api.nvim_set_keymap("n", "<leader>ed", ":Explore %:h<CR>", { noremap = true, silent = true })
---remap explore nvim config to <leader>ec
-vim.api.nvim_set_keymap("n", "<leader>ec", ":Explore $HOME/AppData/local/nvim<CR>", { noremap = true, silent = true })
+--remap explore nvim config to <leader>ec (stdpath resolves the config dir per-OS)
+vim.keymap.set("n", "<leader>ec", function()
+    vim.cmd("Explore " .. vim.fn.fnameescape(vim.fn.stdpath("config")))
+end, { desc = "Explore nvim config" })
 --remap nohlsearch to <leader>/
 vim.api.nvim_set_keymap("n", "<leader>/", ":nohlsearch<CR>", { noremap = true, silent = true })
 --remap bprev to <leader>b

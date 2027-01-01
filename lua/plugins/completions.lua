@@ -7,7 +7,13 @@ return {
         "github/copilot.vim",
         event = "VeryLazy",
         config = function()
-            vim.g.copilot_workspace_folders = { "~/.config/nvim/", "~/ScriptingPlayground/" }
+            -- stdpath('config') resolves to ~/.config/nvim on Linux and
+            -- %LOCALAPPDATA%\nvim on Windows, so this is correct on both. The
+            -- ScriptingPlayground dir is personal; expand ~ so it is portable.
+            vim.g.copilot_workspace_folders = {
+                vim.fn.stdpath("config"),
+                vim.fn.expand("~/ScriptingPlayground"),
+            }
         end,
     },
     {

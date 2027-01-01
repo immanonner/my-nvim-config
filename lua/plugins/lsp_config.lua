@@ -78,8 +78,9 @@ return {
             capabilities = capabilities,
             init_options = {
                 settings = {
-                    -- Any extra CLI arguments for `ruff` go here.
-                    args = { "--config=~/.config/nvim/lua/ruff/ruff.toml" },
+                    -- Point ruff at this config's ruff.toml via stdpath so the
+                    -- path is right on Linux (~/.config/nvim) and Windows alike.
+                    args = { "--config=" .. vim.fn.stdpath("config") .. "/lua/ruff/ruff.toml" },
                 },
             },
         })

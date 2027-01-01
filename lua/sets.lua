@@ -24,18 +24,25 @@ vim.opt.list = true -- show listchars
 vim.opt.listchars = { tab = '» ', trail = '·', nbsp = '␣' } -- set listchars
 vim.opt.scrolloff = 10 -- set minimum number of screen lines to keep above and below the cursorline
 
-vim.g.clipboard = {
-    name = 'WslClipboard',
-    copy = {
-        ["+"] = 'clip.exe',
-        ["*"] = 'clip.exe',
-    },
-    paste = {
-        ["+"] = 'powershell.exe -c [Console]::Out.Write($(Get-Clipboard -Raw).tostring().replace("`r", ""))',
-        ["*"] = 'powershell.exe -c [Console]::Out.Write($(Get-Clipboard -Raw).tostring().replace("`r", ""))',
-    },
-    cache_enabled = 0,
-}
+-- Clipboard: only wire the WslClipboard provider when actually inside WSL.
+-- Native Windows uses Neovim's built-in Win32 clipboard (faster than shelling
+-- out to clip.exe/PowerShell on every yank); native Linux uses xclip or
+-- wl-clipboard, which Neovim auto-detects. See lua/platform.lua.
+local platform = require("platform")
+if platform.is_wsl then
+    vim.g.clipboard = {
+        name = 'WslClipboard',
+        copy = {
+            ["+"] = 'clip.exe',
+            ["*"] = 'clip.exe',
+        },
+        paste = {
+            ["+"] = 'powershell.exe -c [Console]::Out.Write($(Get-Clipboard -Raw).tostring().replace("`r", ""))',
+            ["*"] = 'powershell.exe -c [Console]::Out.Write($(Get-Clipboard -Raw).tostring().replace("`r", ""))',
+        },
+        cache_enabled = 0,
+    }
+end
 
 -- Highlight when yanking (copying) text
 
