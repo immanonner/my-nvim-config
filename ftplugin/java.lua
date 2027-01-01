@@ -75,9 +75,17 @@ local function setup_jdtls(jdtls)
         table.insert(bundles, debug_plugin)
     end
 
-    -- java-test ships the test plugin, runner and junit jars together.
+    -- java-test ships the test plugin, runner and junit jars together. Only the
+    -- genuine OSGi bundles belong in init_options.bundles. The test runner (a fat
+    -- jar) and the jacoco agent are NOT OSGi bundles; passing them here makes
+    -- jdtls log "Failed to load extension bundles". They are wired in via JVM
+    -- args instead. This matches nvim-jdtls' documented exclusion list.
+    local excluded_test_jars = {
+        ["com.microsoft.java.test.runner-jar-with-dependencies.jar"] = true,
+        ["jacocoagent.jar"] = true,
+    }
     for _, jar in ipairs(vim.split(vim.fn.glob(mason_root .. "/packages/java-test/extension/server/*.jar", true), "\n")) do
-        if jar ~= "" then
+        if jar ~= "" and not excluded_test_jars[vim.fn.fnamemodify(jar, ":t")] then
             table.insert(bundles, jar)
         end
     end

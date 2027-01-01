@@ -143,6 +143,20 @@ project-specific workspace (`~/jdtls-workspace/<ProjectName>`). The dap config
 also sets `cwd = root_dir` so nvim-jdtls can match the config to the client, and
 `on_attach` warns if a client is missing the debug command.
 
+Two more hardening fixes:
+
+- **`<leader>dc` now waits for jdtls** (`lua/plugins/debugging.lua`). The debug
+  commands only exist once jdtls has attached and loaded the debug bundle, so
+  pressing `<leader>dc` right after opening a `.java` file used to fail with
+  "No LSP client found that supports vscode.java.startDebugSession". The mapping
+  now polls for a jdtls client advertising that command (up to 15s) before calling
+  `dap.continue()`, so pressing it early waits instead of erroring.
+- **Bundle list excludes non-OSGi jars** (`ftplugin/java.lua`). The java-test
+  runner (`com.microsoft.java.test.runner-jar-with-dependencies.jar`) and
+  `jacocoagent.jar` are not OSGi bundles; passing them in `init_options.bundles`
+  made jdtls log "Failed to load extension bundles". They are now excluded
+  (matching nvim-jdtls' documented exclusion list).
+
 Headless note: starting a debug session then `:qa` can segfault in `--headless`
 (dapui/nvim-nio with no UI). This is a test-harness artifact only; it does not
 happen in an interactive session.
