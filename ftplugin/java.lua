@@ -1,161 +1,228 @@
--- JDTLS (Java LSP) configuration
-local home = vim.env.HOME -- Get the home directory
+-- JDTLS (Java LSP) configuration for nvim-jdtls.
+--
+-- All server/adapter paths are resolved from mason.nvim's data dir
+-- (stdpath("data")/mason -> ~/AppData/Local/nvim-data/mason on Windows),
+-- preferring mason's stable "share" layout and falling back to the raw
+-- "packages" layout, so nothing is hard-coded to an OS or JDK version.
 
-local jdtls = require("jdtls")
-local project_name = vim.fn.fnamemodify(vim.fn.getcwd(), ":p:h:t")
-local workspace_dir = home .. "/jdtls-workspace/" .. project_name
+local home = vim.env.USERPROFILE or vim.env.HOME
 
-local system_os = ""
-
--- Determine OS
-if vim.fn.has("mac") == 1 then
-    system_os = "mac"
-elseif vim.fn.has("unix") == 1 then
-    system_os = "linux"
-elseif vim.fn.has("win32") == 1 or vim.fn.has("win64") == 1 then
-    system_os = "win"
-else
-    print("OS not found, defaulting to 'linux'")
-    system_os = "linux"
+-- First path in the list that is a readable file, else nil.
+local function existing_file(...)
+    for _, p in ipairs({ ... }) do
+        if vim.fn.filereadable(p) == 1 then
+            return p
+        end
+    end
+    return nil
 end
 
--- Needed for debugging
-local bundles = {
-    vim.fn.glob(home .. "/AppData/Local/nvim-data/mason/share/java-debug-adapter/com.microsoft.java.debug.plugin.jar"),
-}
+-- First path in the list that is an existing directory, else nil.
+local function existing_dir(...)
+    for _, p in ipairs({ ... }) do
+        if vim.fn.isdirectory(p) == 1 then
+            return p
+        end
+    end
+    return nil
+end
 
--- Needed for running/debugging unit tests
-vim.list_extend(bundles, vim.split(vim.fn.glob(home .. "/AppData/Local/nvim-data/mason/share/java-test/*.jar", true), "\n"))
+local function setup_jdtls(jdtls)
+    local mason_root = vim.fn.stdpath("data") .. "/mason"
+    local jdtls_pkg = mason_root .. "/packages/jdtls"
+    local jdtls_share = mason_root .. "/share/jdtls"
 
--- See `:help vim.lsp.start_client` for an overview of the supported `config` options.
-local config = {
-    -- The command that starts the language server
-    -- See: https://github.com/eclipse/eclipse.jdt.ls#running-from-the-command-line
-    cmd = {
-        "java",
+    -- Eclipse equinox launcher: prefer mason's stable alias, fall back to the
+    -- versioned jar shipped inside the raw jdtls package.
+    local launcher = existing_file(
+        jdtls_share .. "/plugins/org.eclipse.equinox.launcher.jar",
+        jdtls_pkg .. "/plugins/org.eclipse.equinox.launcher.jar"
+    )
+    if not launcher then
+        local globbed = vim.fn.glob(jdtls_pkg .. "/plugins/org.eclipse.equinox.launcher_[0-9]*.jar", true)
+        if globbed ~= "" then
+            launcher = globbed
+        end
+    end
+    if not launcher then
+        vim.notify("[java] jdtls launcher jar not found - run :MasonInstall jdtls", vim.log.levels.ERROR)
+        return
+    end
+
+    -- jdtls reads config.ini from this directory (mason maps config_win/ -> share/jdtls/config/)
+    local config_dir = existing_dir(jdtls_share .. "/config", jdtls_pkg .. "/config_win")
+    if not config_dir then
+        vim.notify("[java] jdtls config directory not found - run :MasonInstall jdtls", vim.log.levels.ERROR)
+        return
+    end
+
+    -- Debug + unit-test support bundles (installed via mason-tool-installer).
+    -- The debug plugin jar is loaded as an Eclipse bundle by jdtls itself;
+    -- nvim-jdtls then starts the debug adapter through the running client.
+    local bundles = {}
+
+    local debug_plugin = existing_file(
+        mason_root .. "/share/java-debug-adapter/com.microsoft.java.debug.plugin.jar",
+        mason_root .. "/packages/java-debug-adapter/extension/server/com.microsoft.java.debug.plugin.jar"
+    )
+    if not debug_plugin then
+        local globbed = vim.fn.glob(mason_root .. "/packages/java-debug-adapter/extension/server/com.microsoft.java.debug.plugin-*.jar", true)
+        if globbed ~= "" then
+            debug_plugin = globbed
+        end
+    end
+    if debug_plugin then
+        table.insert(bundles, debug_plugin)
+    end
+
+    -- java-test ships the test plugin, runner and junit jars together.
+    for _, jar in ipairs(vim.split(vim.fn.glob(mason_root .. "/packages/java-test/extension/server/*.jar", true), "\n")) do
+        if jar ~= "" then
+            table.insert(bundles, jar)
+        end
+    end
+
+    -- One workspace per project, under ~/jdtls-workspace/<project>
+    local project_name = vim.fn.fnamemodify(vim.fn.getcwd(), ":p:t")
+    local workspace_dir = home .. "/jdtls-workspace/" .. project_name
+    vim.fn.mkdir(home .. "/jdtls-workspace", "p")
+
+    -- Run the server on JAVA_HOME when set (jdtls requires JDK 17+, tested on 21);
+    -- otherwise fall back to the `java` found on PATH.
+    local java_cmd = vim.env.JAVA_HOME and (vim.env.JAVA_HOME .. "/bin/java.exe") or "java"
+
+    local cmd = {
+        java_cmd,
         "-Declipse.application=org.eclipse.jdt.ls.core.id1",
         "-Dosgi.bundles.defaultStartLevel=4",
         "-Declipse.product=org.eclipse.jdt.ls.core.product",
         "-Dlog.protocol=true",
         "-Dlog.level=ALL",
-        "-javaagent:" .. home .. "/AppData/Local/nvim-data/mason/share/jdtls/lombok.jar",
-        "-Xmx4g",
+        "-Xmx1g",
         "--add-modules=ALL-SYSTEM",
-        "--add-opens",
-        "java.base/java.util=ALL-UNNAMED",
-        "--add-opens",
-        "java.base/java.lang=ALL-UNNAMED",
+        "--add-opens", "java.base/java.util=ALL-UNNAMED",
+        "--add-opens", "java.base/java.lang=ALL-UNNAMED",
+    }
 
-        -- Eclipse jdtls location
-        "-jar",
-        home .. "/AppData/Local/nvim-data/mason/share/jdtls/plugins/org.eclipse.equinox.launcher.jar",
-        "-configuration",
-        home .. "/AppData/Local/nvim-data/mason/packages/jdtls/config_" .. system_os,
-        "-data",
-        workspace_dir,
-    },
+    -- Lombok support: only add the agent if mason shipped lombok.jar.
+    local lombok_jar = existing_file(jdtls_share .. "/lombok.jar", jdtls_pkg .. "/lombok.jar")
+    if lombok_jar then
+        table.insert(cmd, "-javaagent:" .. lombok_jar)
+    end
 
-    -- This is the default if not provided, you can remove it. Or adjust as needed.
-    -- One dedicated LSP server & client will be started per unique root_dir
-    root_dir = require("jdtls.setup").find_root({ ".git", "mvnw", "pom.xml", "build.gradle" }),
+    vim.list_extend(cmd, {
+        "-jar", launcher,
+        "-configuration", config_dir,
+        "-data", workspace_dir,
+    })
 
-    -- Here you can configure eclipse.jdt.ls specific settings
-    -- See https://github.com/eclipse/eclipse.jdt.ls/wiki/Running-the-JAVA-LS-server-from-the-command-line#initialize-request
-    settings = {
-        java = {
-            -- TODO Replace this with the absolute path to your main java version (JDK 17 or higher)
-            home = "/usr/lib/jvm/jdk-23.0.2-oracle-x64",
-            eclipse = {
-                downloadSources = true,
-            },
-            configuration = {
-                updateBuildConfiguration = "interactive",
-                -- TODO Update this by adding any runtimes that you need to support your Java projects and removing any that you don't have installed
-                -- The runtime name parameters need to match specific Java execution environments.  See https://github.com/tamago324/nlsp-settings.nvim/blob/2a52e793d4f293c0e1d61ee5794e3ff62bfbbb5d/schemas/_generated/jdtls.json#L317-L334
-                -- runtimes = {
-                --     {
-                --         name = "JavaSE-11",
-                --         path = "/usr/lib/jvm/java-11-openjdk-amd64",
-                --     },
-                --     {
-                --         name = "JavaSE-17",
-                --         path = "/usr/lib/jvm/java-17-openjdk-amd64",
-                --     },
-                --     {
-                --         name = "JavaSE-19",
-                --         path = "/usr/lib/jvm/java-19-openjdk-amd64",
-                --     },
-                -- },
-            },
-            maven = {
-                downloadSources = true,
-            },
-            implementationsCodeLens = {
-                enabled = true,
-            },
-            referencesCodeLens = {
-                enabled = true,
-            },
-            references = {
-                includeDecompiledSources = true,
-            },
-            signatureHelp = { enabled = true },
-            format = {
-                enabled = true,
-                -- Formatting works by default, but you can refer to a specific file/URL if you choose
-                -- settings = {
-                --   url = "https://github.com/google/styleguide/blob/gh-pages/intellij-java-google-style.xml",
-                --   profile = "GoogleStyle",
-                -- },
-            },
-            completion = {
-                favoriteStaticMembers = {
-                    "org.hamcrest.MatcherAssert.assertThat",
-                    "org.hamcrest.Matchers.*",
-                    "org.hamcrest.CoreMatchers.*",
-                    "org.junit.jupiter.api.Assertions.*",
-                    "java.util.Objects.requireNonNull",
-                    "java.util.Objects.requireNonNullElse",
-                    "org.mockito.Mockito.*",
+    -- cmp_nvim_lsp loads on VeryLazy in interactive sessions; tolerate it
+    -- being absent (e.g. headless runs) by falling back to default capabilities.
+    local capabilities = nil
+    local ok_cmp, cmp_nvim_lsp = pcall(require, "cmp_nvim_lsp")
+    if ok_cmp then
+        capabilities = cmp_nvim_lsp.default_capabilities()
+    end
+
+    local config = {
+        cmd = cmd,
+
+        -- One dedicated LSP server & client per unique root_dir
+        root_dir = require("jdtls.setup").find_root({ ".git", "mvnw", "gradlew", "pom.xml", "build.gradle" })
+            or vim.fn.getcwd(),
+
+        settings = {
+            java = {
+                home = vim.env.JAVA_HOME,
+                eclipse = {
+                    downloadSources = true,
                 },
-                importOrder = {
-                    "java",
-                    "javax",
-                    "com",
-                    "org",
+                configuration = {
+                    updateBuildConfiguration = "interactive",
                 },
-            },
-            sources = {
-                organizeImports = {
-                    starThreshold = 9999,
-                    staticStarThreshold = 9999,
+                maven = {
+                    downloadSources = true,
                 },
-            },
-            codeGeneration = {
-                toString = {
-                    template = "${object.className}{${member.name()}=${member.value}, ${otherMembers}}",
+                implementationsCodeLens = {
+                    enabled = true,
                 },
-                useBlocks = true,
+                referencesCodeLens = {
+                    enabled = true,
+                },
+                references = {
+                    includeDecompiledSources = true,
+                },
+                signatureHelp = { enabled = true },
+                format = {
+                    enabled = true,
+                },
+                completion = {
+                    favoriteStaticMembers = {
+                        "org.hamcrest.MatcherAssert.assertThat",
+                        "org.hamcrest.Matchers.*",
+                        "org.hamcrest.CoreMatchers.*",
+                        "org.junit.jupiter.api.Assertions.*",
+                        "java.util.Objects.requireNonNull",
+                        "java.util.Objects.requireNonNullElse",
+                        "org.mockito.Mockito.*",
+                    },
+                    importOrder = {
+                        "java",
+                        "javax",
+                        "com",
+                        "org",
+                    },
+                },
+                sources = {
+                    organizeImports = {
+                        starThreshold = 9999,
+                        staticStarThreshold = 9999,
+                    },
+                },
+                codeGeneration = {
+                    toString = {
+                        template = "${object.className}{${member.name()}=${member.value}, ${otherMembers}}",
+                    },
+                    useBlocks = true,
+                },
             },
         },
-    },
-    -- Needed for auto-completion with method signatures and placeholders
-    capabilities = require("cmp_nvim_lsp").default_capabilities(),
-    flags = {
-        allow_incremental_sync = true,
-    },
-    init_options = {
-        -- References the bundles defined above to support Debugging and Unit Testing
-        bundles = bundles,
-        extendedClientCapabilities = jdtls.extendedClientCapabilities,
-    },
-}
 
--- Needed for debugging
-config["on_attach"] = function(client, bufnr)
-    jdtls.setup_dap({ config_overrides = { hotcodereplace = "auto" } })
-    require("jdtls.dap").setup_dap_main_class_configs()
+        -- Needed for auto-completion with method signatures and placeholders
+        capabilities = capabilities,
+        flags = {
+            allow_incremental_sync = true,
+        },
+        init_options = {
+            bundles = bundles,
+            extendedClientCapabilities = jdtls.extendedClientCapabilities,
+        },
+    }
+
+    -- Needed for debugging (dap) and test generation
+    config["on_attach"] = function(client, bufnr)
+        jdtls.setup_dap({ config_overrides = { hotcodereplace = "auto" } })
+        require("jdtls.dap").setup_dap_main_class_configs()
+    end
+
+    -- This starts a new client & server, or attaches to an existing client & server
+    -- based on the `root_dir`.
+    jdtls.start_or_attach(config)
 end
 
--- This starts a new client & server, or attaches to an existing client & server based on the `root_dir`.
-jdtls.start_or_attach(config)
+-- nvim-jdtls is lazy-loaded on the FileType java event; vim's built-in
+-- ftplugin autocommand may run before lazy.nvim loads the plugin, so retry
+-- once the event dispatch has finished if the module isn't available yet.
+local ok, jdtls = pcall(require, "jdtls")
+if ok then
+    setup_jdtls(jdtls)
+else
+    vim.schedule(function()
+        local ok2, jdtls2 = pcall(require, "jdtls")
+        if ok2 then
+            setup_jdtls(jdtls2)
+        else
+            vim.notify("[java] nvim-jdtls plugin failed to load", vim.log.levels.ERROR)
+        end
+    end)
+end
